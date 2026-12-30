@@ -68,7 +68,11 @@ func (h *SessionHandler) DeleteSession(ctx context.Context, req *v1.DeleteSessio
 func (h *SessionHandler) AppendTurn(ctx context.Context, req *v1.AppendTurnRequest) (*v1.AppendTurnResponse, error) {
 	msgs := make([]session.Message, 0, len(req.GetMessages()))
 	for _, m := range req.GetMessages() {
-		msgs = append(msgs, session.Message{Role: m.GetRole(), ContentJSON: m.GetContentJson()})
+		msgs = append(msgs, session.Message{
+			Role:        m.GetRole(),
+			ContentJSON: m.GetContentJson(),
+			CreatedAt:   m.GetCreatedAt(),
+		})
 	}
 	if err := h.svc.AppendTurn(ctx, req.GetSessionId(), msgs, presentedTokens(ctx)); err != nil {
 		return nil, toStatus(err)

@@ -161,12 +161,19 @@ func (c *Client) AppendMessages(ctx context.Context, sessionID string, msgs []se
 
 	rows := make([]map[string]any, 0, len(msgs))
 	for i, m := range msgs {
-		rows = append(rows, map[string]any{
+		row := map[string]any{
 			"session_id": sessionID,
 			"seq":        next + int32(i),
 			"role":       m.Role,
 			"content":    json.RawMessage(m.ContentJSON),
-		})
+		}
+		// The runtime records when each turn/tool event actually happened and
+		// sends it as TurnMessage.created_at. Preserve that when it is valid;
+		// older callers (and malformed values) keep the column default.
+		if createdAt := explicitMessageTime(m.CreatedAt); createdAt != "" {
+			row["created_at"] = createdAt
+		}
+		rows = append(rows, row)
 	}
 	var inserted []messageRow
 	if err := c.do(ctx, http.MethodPost, "/rest/v1/agent_messages", nil, rows, "return=representation", &inserted); err != nil {
@@ -184,6 +191,20 @@ func (c *Client) AppendMessages(ctx context.Context, sessionID string, msgs []se
 		out = append(out, r.toMessage())
 	}
 	return out, nil
+}
+
+// explicitMessageTime normalizes a runtime-supplied RFC 3339 timestamp. An
+// absent or malformed value returns "" so Postgres keeps its append-time
+// default rather than failing the whole turn append.
+func explicitMessageTime(value string) string {
+	if value == "" {
+		return ""
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return ""
+	}
+	return parsed.UTC().Format(time.RFC3339Nano)
 }
 
 func (c *Client) GetMessages(ctx context.Context, sessionID string, beforeSeq, limit int32) ([]session.Message, bool, error) {

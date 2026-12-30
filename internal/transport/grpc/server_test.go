@@ -469,6 +469,54 @@ func TestAppendGetRoundTrip(t *testing.T) {
 	}
 }
 
+func TestAppendTurnPreservesRuntimeTimestamps(t *testing.T) {
+	c := newTestClient(t, testToken)
+	sess := mustCreate(t, c, "user-a")
+	ctx := tokenCtx(context.Background(), testToken)
+
+	times := []string{
+		"2026-12-29T10:00:00.001Z",
+		"2026-12-29T10:00:01.25Z",
+		"2026-12-29T10:00:05.5Z",
+	}
+	append := &v1.AppendTurnRequest{
+		SessionId: sess.GetId(),
+		UserId:    "user-a",
+		Messages: []*v1.TurnMessage{
+			{Role: "user", ContentJson: `{"content":"hi"}`, CreatedAt: times[0]},
+			{Role: "tool_call", ContentJson: `{"tool":"bash"}`, CreatedAt: times[1]},
+			{Role: "tool_result", ContentJson: `{"tool":"bash","ok":true}`, CreatedAt: times[2]},
+		},
+	}
+	if _, err := c.AppendTurn(ctx, append); err != nil {
+		t.Fatalf("AppendTurn: %v", err)
+	}
+	if _, err := c.AppendTurn(ctx, &v1.AppendTurnRequest{
+		SessionId: sess.GetId(), UserId: "user-a",
+		Messages: []*v1.TurnMessage{{Role: "assistant", ContentJson: `{"content":"hello"}`}},
+	}); err != nil {
+		t.Fatalf("AppendTurn fallback: %v", err)
+	}
+
+	resp, err := c.GetTranscript(context.Background(), &v1.GetTranscriptRequest{SessionId: sess.GetId(), UserId: "user-a"})
+	if err != nil {
+		t.Fatalf("GetTranscript: %v", err)
+	}
+	msgs := resp.GetMessages()
+	if len(msgs) != 4 {
+		t.Fatalf("transcript = %d messages, want 4", len(msgs))
+	}
+	for i, want := range times {
+		if msgs[i].GetCreatedAt() != want {
+			t.Errorf("message %d created_at = %q, want preserved %q", i, msgs[i].GetCreatedAt(), want)
+		}
+	}
+	fallback, err := time.Parse(time.RFC3339, msgs[3].GetCreatedAt())
+	if err != nil || fallback.IsZero() {
+		t.Errorf("message 3 created_at = %q, want a valid default timestamp", msgs[3].GetCreatedAt())
+	}
+}
+
 func TestGetTranscriptNonOwner(t *testing.T) {
 	c := newTestClient(t, testToken)
 	sess := mustCreate(t, c, "user-a")
@@ -923,9 +971,11 @@ func (f *fakeSupabase) handleMessages(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		now := time.Now().UTC().Format(time.RFC3339)
+		now := time.Now().UTC().Format(time.RFC3339Nano)
 		for _, row := range rows {
-			row["created_at"] = now
+			if createdAt, ok := row["created_at"].(string); !ok || createdAt == "" {
+				row["created_at"] = now
+			}
 			f.messages = append(f.messages, row)
 		}
 		writeJSON(w, rows)

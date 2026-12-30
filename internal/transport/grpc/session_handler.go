@@ -24,7 +24,7 @@ func NewSessionHandler(svc *session.Service) *SessionHandler {
 }
 
 func (h *SessionHandler) CreateSession(ctx context.Context, req *v1.CreateSessionRequest) (*v1.CreateSessionResponse, error) {
-	sess, err := h.svc.CreateSession(ctx, req.GetUserId(), req.GetLlmModel(), req.GetAgentId())
+	sess, err := h.svc.CreateSession(ctx, req.GetUserId(), req.GetLlmModel(), req.GetAgentId(), req.GetPermissionMode())
 	if err != nil {
 		return nil, toStatus(err)
 	}
@@ -88,6 +88,14 @@ func (h *SessionHandler) SetTitle(ctx context.Context, req *v1.SetTitleRequest) 
 	return &v1.SetTitleResponse{Session: toProtoSession(sess)}, nil
 }
 
+func (h *SessionHandler) SetPermission(ctx context.Context, req *v1.SetPermissionRequest) (*v1.SetPermissionResponse, error) {
+	sess, err := h.svc.SetPermission(ctx, req.GetSessionId(), req.GetPermissionMode(), req.GetUserId(), presentedTokens(ctx))
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return &v1.SetPermissionResponse{Session: toProtoSession(sess)}, nil
+}
+
 func (h *SessionHandler) GetTranscript(ctx context.Context, req *v1.GetTranscriptRequest) (*v1.GetTranscriptResponse, error) {
 	msgs, hasMore, err := h.svc.GetTranscript(ctx, req.GetSessionId(), req.GetUserId(), presentedTokens(ctx), req.GetBeforeSeq(), req.GetLimit())
 	if err != nil {
@@ -116,14 +124,15 @@ func presentedTokens(ctx context.Context) []string {
 
 func toProtoSession(sess session.Session) *v1.Session {
 	return &v1.Session{
-		Id:         sess.ID,
-		UserId:     sess.UserID,
-		Status:     sess.Status,
-		LlmModel:   sess.LLMModel,
-		Title:      sess.Title,
-		AgentId:    sess.AgentID,
-		CreatedAt:  sess.CreatedAt,
-		LastActive: sess.LastActive,
-		EndedAt:    sess.EndedAt,
+		Id:             sess.ID,
+		UserId:         sess.UserID,
+		Status:         sess.Status,
+		LlmModel:       sess.LLMModel,
+		Title:          sess.Title,
+		AgentId:        sess.AgentID,
+		PermissionMode: sess.PermissionMode,
+		CreatedAt:      sess.CreatedAt,
+		LastActive:     sess.LastActive,
+		EndedAt:        sess.EndedAt,
 	}
 }

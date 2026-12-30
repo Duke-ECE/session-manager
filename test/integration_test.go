@@ -117,6 +117,9 @@ func TestSessionLifecycle(t *testing.T) {
 	if sess.GetEndedAt() != "" {
 		t.Errorf("ended_at = %q, want empty", sess.GetEndedAt())
 	}
+	if sess.GetPermissionMode() != "workspace-write" {
+		t.Errorf("permission_mode = %q, want workspace-write", sess.GetPermissionMode())
+	}
 
 	// AppendTurn without a service token is rejected.
 	_, err := c.AppendTurn(ctx, &v1.AppendTurnRequest{
@@ -323,6 +326,106 @@ func TestSetTitle(t *testing.T) {
 	if resp.GetSession().GetTitle() != "first chat" || resp.GetSession().GetStatus() != "ended" {
 		t.Errorf("got (title=%q, status=%q), want (first chat, ended)",
 			resp.GetSession().GetTitle(), resp.GetSession().GetStatus())
+	}
+}
+
+// TestSetPermission drives the per-session file-access mode through the whole
+// stack: creation defaults and validation, owner/token authorization, the
+// switch round-tripping, last_active staying untouched, and ended sessions
+// refusing the switch.
+func TestSetPermission(t *testing.T) {
+	c := newSessionServiceClient(t)
+	ctx := context.Background()
+
+	if _, err := c.CreateSession(ctx, &v1.CreateSessionRequest{
+		UserId:         "user-a",
+		PermissionMode: "full-access",
+	}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("CreateSession invalid permission: code = %v, want InvalidArgument (err=%v)", status.Code(err), err)
+	}
+
+	first := mustCreateSession(t, c, "user-a")
+	secondResp, err := c.CreateSession(ctx, &v1.CreateSessionRequest{
+		UserId:         "user-a",
+		PermissionMode: "read-only",
+	})
+	if err != nil {
+		t.Fatalf("CreateSession read-only: %v", err)
+	}
+	second := secondResp.GetSession()
+	if second.GetPermissionMode() != "read-only" {
+		t.Errorf("created permission_mode = %q, want read-only", second.GetPermissionMode())
+	}
+
+	// Make the first session the most recently active.
+	mustAppendTurn(t, c, first.GetId(), &v1.TurnMessage{Role: "user", ContentJson: `{"text":"ping"}`})
+
+	// No identity and no token is unauthenticated.
+	_, err = c.SetPermission(ctx, &v1.SetPermissionRequest{SessionId: second.GetId(), PermissionMode: "workspace-write"})
+	if status.Code(err) != codes.Unauthenticated {
+		t.Errorf("SetPermission no auth: code = %v, want Unauthenticated (err=%v)", status.Code(err), err)
+	}
+	// Unknown modes are rejected.
+	_, err = c.SetPermission(ctx, &v1.SetPermissionRequest{
+		SessionId:      second.GetId(),
+		PermissionMode: "full-access",
+		UserId:         "user-a",
+	})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Errorf("SetPermission invalid mode: code = %v, want InvalidArgument (err=%v)", status.Code(err), err)
+	}
+	// A different owner is denied.
+	_, err = c.SetPermission(ctx, &v1.SetPermissionRequest{
+		SessionId:      second.GetId(),
+		PermissionMode: "workspace-write",
+		UserId:         "user-b",
+	})
+	if status.Code(err) != codes.PermissionDenied {
+		t.Errorf("SetPermission other user: code = %v, want PermissionDenied (err=%v)", status.Code(err), err)
+	}
+
+	// A valid owner set returns the updated session and persists.
+	resp, err := c.SetPermission(ctx, &v1.SetPermissionRequest{
+		SessionId:      second.GetId(),
+		PermissionMode: "workspace-write",
+		UserId:         "user-a",
+	})
+	if err != nil {
+		t.Fatalf("SetPermission: %v", err)
+	}
+	if resp.GetSession().GetPermissionMode() != "workspace-write" {
+		t.Errorf("response permission_mode = %q, want workspace-write", resp.GetSession().GetPermissionMode())
+	}
+
+	list, err := c.ListSessions(ctx, &v1.ListSessionsRequest{UserId: "user-a"})
+	if err != nil {
+		t.Fatalf("ListSessions: %v", err)
+	}
+	got := list.GetSessions()
+	if len(got) != 2 {
+		t.Fatalf("sessions = %d, want 2", len(got))
+	}
+	// Switching permission must not bump last_active: the first session still
+	// sorts first.
+	if got[0].GetId() != first.GetId() || got[1].GetId() != second.GetId() {
+		t.Errorf("order = [%q %q], want [%q %q] (SetPermission must not touch last_active)",
+			got[0].GetId(), got[1].GetId(), first.GetId(), second.GetId())
+	}
+	if got[1].GetPermissionMode() != "workspace-write" {
+		t.Errorf("listed permission_mode = %q, want workspace-write", got[1].GetPermissionMode())
+	}
+
+	// Ended sessions can no longer change access.
+	if _, err := c.EndSession(ctx, &v1.EndSessionRequest{SessionId: first.GetId(), UserId: "user-a"}); err != nil {
+		t.Fatalf("EndSession: %v", err)
+	}
+	_, err = c.SetPermission(ctx, &v1.SetPermissionRequest{
+		SessionId:      first.GetId(),
+		PermissionMode: "read-only",
+		UserId:         "user-a",
+	})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("SetPermission ended session: code = %v, want FailedPrecondition (err=%v)", status.Code(err), err)
 	}
 }
 

@@ -20,7 +20,7 @@ func newFakeStore() *fakeStore {
 	return &fakeStore{sessions: map[string]Session{}, messages: map[string][]Message{}}
 }
 
-func (f *fakeStore) CreateSession(context.Context, string, string, string, string) (Session, error) {
+func (f *fakeStore) CreateSession(context.Context, string, string, string, string, string) (Session, error) {
 	panic("unused")
 }
 func (f *fakeStore) GetSession(context.Context, string) (Session, error) { panic("unused") }
@@ -29,6 +29,9 @@ func (f *fakeStore) ListSessions(context.Context, string, int32, int32) ([]Sessi
 }
 func (f *fakeStore) EndSession(context.Context, string, time.Time) error { panic("unused") }
 func (f *fakeStore) SetTitle(context.Context, string, string) (Session, error) {
+	panic("unused")
+}
+func (f *fakeStore) SetPermission(context.Context, string, string) (Session, error) {
 	panic("unused")
 }
 func (f *fakeStore) AppendMessages(context.Context, string, []Message) ([]Message, error) {

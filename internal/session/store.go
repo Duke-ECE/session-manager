@@ -12,7 +12,7 @@ type Store interface {
 	// CreateSession inserts a row with the given server-generated id and
 	// returns it with database defaults (status, timestamps) filled in.
 	// agentID is the opaque agent-template id; empty means none.
-	CreateSession(ctx context.Context, id, userID, llmModel, agentID string) (Session, error)
+	CreateSession(ctx context.Context, id, userID, llmModel, agentID, permissionMode string) (Session, error)
 	// GetSession returns one session or ErrNotFound.
 	GetSession(ctx context.Context, id string) (Session, error)
 	// ListSessions returns one page of a user's sessions, most recently
@@ -31,6 +31,10 @@ type Store interface {
 	// ErrNotFound if the session does not exist. It does not touch
 	// last_active: titling is metadata, not activity.
 	SetTitle(ctx context.Context, id, title string) (Session, error)
+	// SetPermission sets the session's file-access mode and returns the
+	// updated row; ErrNotFound if the session does not exist. It does not
+	// touch last_active: the next turn supplies the activity.
+	SetPermission(ctx context.Context, id, permissionMode string) (Session, error)
 	// AppendMessages assigns seq = max(seq)+1... per session, inserts the
 	// messages, bumps the session's last_active, and returns the inserted
 	// rows with seq and created_at filled in.

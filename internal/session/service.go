@@ -21,6 +21,24 @@ type Service struct {
 	serviceToken string
 }
 
+// Permission modes are the wire values stored on a durable session. Empty
+// legacy rows are treated as workspace-write by consumers.
+const (
+	PermissionReadOnly       = "read-only"
+	PermissionWorkspaceWrite = "workspace-write"
+)
+
+func normalizePermissionMode(mode string) (string, error) {
+	switch mode {
+	case "", PermissionWorkspaceWrite:
+		return PermissionWorkspaceWrite, nil
+	case PermissionReadOnly:
+		return PermissionReadOnly, nil
+	default:
+		return "", invalidArgument(`permission_mode must be "read-only" or "workspace-write"`)
+	}
+}
+
 // NewService wires the business rules to st.
 func NewService(st Store, serviceToken string) *Service {
 	return &Service{store: st, serviceToken: serviceToken}
@@ -28,15 +46,19 @@ func NewService(st Store, serviceToken string) *Service {
 
 // CreateSession validates the request, generates the id, and inserts the
 // session row. agentID is the opaque agent-template id; empty means none.
-func (s *Service) CreateSession(ctx context.Context, userID, llmModel, agentID string) (Session, error) {
+func (s *Service) CreateSession(ctx context.Context, userID, llmModel, agentID, permissionMode string) (Session, error) {
 	if userID == "" {
 		return Session{}, invalidArgument("user_id is required")
+	}
+	permissionMode, err := normalizePermissionMode(permissionMode)
+	if err != nil {
+		return Session{}, err
 	}
 	id, err := newSessionID()
 	if err != nil {
 		return Session{}, internal(fmt.Sprintf("generate session id: %v", err))
 	}
-	return s.store.CreateSession(ctx, id, userID, llmModel, agentID)
+	return s.store.CreateSession(ctx, id, userID, llmModel, agentID, permissionMode)
 }
 
 // GetSession returns the session only if userID owns it.
@@ -152,6 +174,35 @@ func (s *Service) SetTitle(ctx context.Context, sessionID, title, userID string,
 		return Session{}, unauthenticated("owner user_id or valid x-service-token metadata is required")
 	}
 	return s.store.SetTitle(ctx, sessionID, title)
+}
+
+// SetPermission switches the file-access mode of an active session. It uses
+// the same owner-or-token authorization as SetTitle. Ended sessions refuse
+// the switch because they can no longer accept turns. Changing permission is
+// metadata only and does not touch last_active.
+func (s *Service) SetPermission(ctx context.Context, sessionID, permissionMode, userID string, tokens []string) (Session, error) {
+	if sessionID == "" {
+		return Session{}, invalidArgument("session_id is required")
+	}
+	permissionMode, err := normalizePermissionMode(permissionMode)
+	if err != nil {
+		return Session{}, err
+	}
+	sess, err := s.store.GetSession(ctx, sessionID)
+	if err != nil {
+		return Session{}, err
+	}
+	if userID != "" {
+		if userID != sess.UserID {
+			return Session{}, permissionDenied("session belongs to another user")
+		}
+	} else if !s.tokenOK(tokens) {
+		return Session{}, unauthenticated("owner user_id or valid x-service-token metadata is required")
+	}
+	if sess.Status == "ended" {
+		return Session{}, failedPrecondition("session has ended")
+	}
+	return s.store.SetPermission(ctx, sessionID, permissionMode)
 }
 
 // maxTranscriptLimit caps windowed GetTranscript pages; limit 0 means the
